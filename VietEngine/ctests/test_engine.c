@@ -55,6 +55,33 @@ static void check_edit(ve_engine *e, const char *existing, const char *keys, con
     }
 }
 
+/* Gõ khi app làm bộ gõ mất dấu vết: trước mỗi phím, reset rồi nạp lại từ trước con trỏ.
+   Kết quả phải giống hệt gõ liền mạch. */
+static void check_reload(ve_engine *e, const char *keys, const char *want) {
+    uint32_t buf[512];
+    int n = 0;
+    ve_reset(e);
+    for (const char *p = keys; *p; p++) {
+        ve_reset(e);
+        int st = n;
+        while (st > 0 && ve_is_word_char(buf[st - 1])) st--;
+        if (st < n) ve_load_word(e, buf + st, n - st);
+        ve_result r = ve_process_key(e, (unsigned char)*p);
+        if (r.passthrough) { buf[n++] = (unsigned char)*p; continue; }
+        n -= r.backspaces;
+        for (int i = 0; i < r.insert_len; i++) buf[n++] = r.insert[i];
+    }
+    char out[1024];
+    int m = 0;
+    for (int i = 0; i < n; i++) m += utf8_put(buf[i], out + m);
+    out[m] = 0;
+    total++;
+    if (strcmp(out, want) != 0) {
+        fails++;
+        printf("FAIL  reload %-22s → \"%s\"  (mong đợi \"%s\")\n", keys, out, want);
+    }
+}
+
 static void check(ve_engine *e, const char *keys, const char *want) {
     char got[2048];
     type(e, keys, got);
@@ -330,6 +357,32 @@ int main(void) {
     check_edit(e, "tieng", "s", "tiéng");
     check_edit(e, "tiêng", "s", "tiếng");
     check_edit(e, "class", "s", "classs");
+
+    /* ---- Từ viết tắt có đ (dd giữa từ, không nguyên âm) ---- */
+    check(e, "sddt", "sđt");
+    check(e, "SDDT", "SĐT");
+    check(e, "ddt", "đt");
+    check(e, "ddc", "đc");
+    check(e, "ndd", "nđ");
+    check(e, "sdddt", "sddt");
+    check(e, "add", "add");
+    check(e, "address", "address");
+    check(e, "odd", "odd");
+    check(e, "sudden", "sudden");
+    check(e, "middle", "middle");
+    check(e, "ladder", "ladder");
+    check(e, "vietjet air", "vietjet air");
+    check(e, "Vietjet", "Vietjet");
+
+    /* ---- Bị ngắt giữa chừng: kết quả phải như gõ liền ---- */
+    {
+        const char *const reload_cases[][2] = {
+            {"vietjet air", "vietjet air"}, {"texxt", "text"}, {"tieengs Vieetj", "tiếng Việt"},
+            {"nguoiwf", "người"}, {"class", "class"}, {"pass", "pass"}, {"sddt", "sđt"},
+            {"dduowcj", "được"}, {"useEffect", "useEffect"}, {"maxz", "mã"}, {"Viejte", "Việt"},
+            {NULL, NULL}};
+        for (int i = 0; reload_cases[i][0]; i++) check_reload(e, reload_cases[i][0], reload_cases[i][1]);
+    }
 
     /* ---- Từ dài ---- */
     check(e, "supercalifragilisticexpialidocious", "supercalifragilisticexpialidocious");

@@ -137,6 +137,13 @@ struct ve_engine {
     int synthetic; /* raw được dựng lại sau Backspace, không phải phím người dùng gõ */
     int force_vn;  /* người dùng gõ "z" sau một từ ngoại lệ → ép bỏ dấu tiếng Việt cho từ này */
     int loaded;    /* từ được nạp từ văn bản có sẵn (sửa dấu) → cho phép bỏ dấu cách xa */
+    /* Từ vừa kết thúc (trước ve_reset): nếu app làm mất dấu vết rồi nạp lại đúng chữ này,
+       khôi phục nguyên trạng thái (phím gốc) thay vì dựng lại từ chữ hiển thị. */
+    struct {
+        uint32_t raw[MAXW * 2]; int raw_len;
+        uint32_t out[MAXW * 2]; int out_len;
+        int frozen, synthetic, force_vn, loaded;
+    } prev;
     Dict dict;
 };
 
@@ -216,6 +223,16 @@ int ve_remove_english_word(ve_engine *e, const char *w) { return dict_remove(&e-
 int ve_has_english_word(const ve_engine *e, const char *w) { return dict_has(&e->dict, w); }
 
 void ve_reset(ve_engine *e) {
+    if (e->out_len > 0) {
+        memcpy(e->prev.raw, e->raw, (size_t)e->raw_len * sizeof(uint32_t));
+        e->prev.raw_len = e->raw_len;
+        memcpy(e->prev.out, e->out, (size_t)e->out_len * sizeof(uint32_t));
+        e->prev.out_len = e->out_len;
+        e->prev.frozen = e->frozen;
+        e->prev.synthetic = e->synthetic;
+        e->prev.force_vn = e->force_vn;
+        e->prev.loaded = e->loaded;
+    }
     e->raw_len = 0;
     e->out_len = 0;
     e->frozen = 0;
@@ -395,14 +412,25 @@ static int op_horn(const ve_engine *e, Comp *c, int mode, uint32_t key) {
     return 1;
 }
 
+static int has_vowel(const Comp *c) {
+    for (int k = 0; k < c->n; k++)
+        if (is_vowel(c->L[k].base)) return 1;
+    return 0;
+}
+
 static int op_stroke(const ve_engine *e, Comp *c, uint32_t key) {
-    if (c->n < 1 || c->L[0].base != 'd') return 0;
-    if (!e->free_marking && !e->loaded && c->n != 1) return 0;
-    if (c->L[0].mod == M_STROKE) {
-        c->L[0].mod = M_NONE;
+    Letter *t = NULL;
+    if (c->n >= 1 && c->L[0].base == 'd' && (e->free_marking || e->loaded || c->n == 1)) {
+        t = &c->L[0];                                   /* dd đầu từ: đi, được */
+    } else if (c->n >= 2 && c->L[c->n - 1].base == 'd' && !has_vowel(c)) {
+        t = &c->L[c->n - 1];                            /* dd liền nhau trong từ viết tắt: sđt, nđ */
+    }
+    if (!t) return 0;
+    if (t->mod == M_STROKE) {
+        t->mod = M_NONE;
         undo_literal(c, key);
     } else {
-        c->L[0].mod = M_STROKE;
+        t->mod = M_STROKE;
     }
     return 1;
 }
@@ -682,8 +710,14 @@ static int compute_output(const ve_engine *e, const uint32_t *raw, int len, int 
     if (e->loaded) return m;
     if (e->english && !e->force_vn && raw_ascii && dict_has(&e->dict, rawbuf)) use_raw = 1;
     if (!use_raw && e->auto_restore) {
+        int abbrev = 0; /* từ viết tắt có đ, không nguyên âm: sđt, đt, đc, nđ */
+        for (int k = 0; k < c.n && !c.literal; k++)
+            if (c.L[k].mod == M_STROKE) abbrev = 1;
+        if (abbrev && has_vowel(&c)) abbrev = 0;
         if (raw_is_camel(raw, len)) {
             use_raw = 1;
+        } else if (abbrev) {
+            use_raw = 0;
         } else if (!is_valid_syllable(&c)) {
             /* Gõ lặp để huỷ dấu:
                - aaa → aa, ddd → dd, uww → uw, VNI a11 → a1: giữ kết quả (người dùng chủ ý).
@@ -868,6 +902,18 @@ int ve_is_word_char(uint32_t cp) {
 int ve_load_word(ve_engine *e, const uint32_t *text, int len) {
     ve_reset(e);
     if (len <= 0 || len >= MAXW) return 0;
+    if (len == e->prev.out_len && memcmp(text, e->prev.out, (size_t)len * sizeof(uint32_t)) == 0) {
+        /* Đúng là từ bộ gõ vừa gõ ra → tiếp tục như chưa từng bị ngắt */
+        memcpy(e->raw, e->prev.raw, (size_t)e->prev.raw_len * sizeof(uint32_t));
+        e->raw_len = e->prev.raw_len;
+        memcpy(e->out, e->prev.out, (size_t)len * sizeof(uint32_t));
+        e->out_len = len;
+        e->frozen = e->prev.frozen;
+        e->synthetic = e->prev.synthetic;
+        e->force_vn = e->prev.force_vn;
+        e->loaded = e->prev.loaded;
+        return !e->frozen;
+    }
     for (int i = 0; i < len; i++)
         if (!ve_is_word_char(text[i])) return 0;
     e->loaded = 1;
