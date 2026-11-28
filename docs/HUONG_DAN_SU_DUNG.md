@@ -147,6 +147,22 @@ Con trỏ phải **sát** từ: nếu có dấu cách ở giữa thì bộ gõ h
 
 > Tính năng này cần app cho phép bộ gõ đọc chữ quanh con trỏ. Hầu hết app đều cho phép, nhưng Terminal thì không. Tắt bằng mục **Sửa dấu từ đã gõ** trong menu.
 
+### Tự sửa lỗi gõ (tuỳ chọn)
+
+Bật trong menu **Vi** → **Tự sửa lỗi gõ (Backspace để hoàn tác)**. Mặc định tắt.
+
+Khi bật, lúc gõ xong một từ (dấu cách, dấu chấm, Enter…) bộ gõ sửa hai kiểu lỗi hay gặp:
+
+| Gõ | Thành | Lỗi |
+|---|---|---|
+| `Thnags` | Tháng | đảo hai phím |
+| `khoongg` | không | lặp phím |
+| `vieejtt` | việt | lặp phím |
+
+Bộ gõ chỉ sửa khi chắc chắn: từ gõ ra không phải chữ tiếng Việt, có đúng một cách sửa thành từ thông dụng, và không phải tiếng Anh hay tên riêng (`vietjet`, `class`, `lessons` giữ nguyên). Tự sửa không chạy ở chỗ code (chỉ trong comment/chuỗi của chế độ code) và chưa hỗ trợ VNI.
+
+Sửa sai thì nhấn **Backspace** ngay sau đó: từ trở về như lúc bạn gõ.
+
 ## 6. Bật/tắt nhanh và chế độ theo app
 
 **Ctrl+Shift** (nhấn cùng lúc rồi thả): bật/tắt tiếng Việt cho **app đang dùng**. Một ô nhỏ **VI** hoặc **EN** hiện cạnh con trỏ để báo trạng thái.
@@ -170,7 +186,8 @@ Bấm biểu tượng **Vi** trên thanh menu:
 | Mục | Ý nghĩa |
 |---|---|
 | Tiếng Việt / Tiếng Việt cho code / Tắt | Chế độ cho app hiện tại (mục 6) |
-| Dùng gạch chân | Bật cho app nào gõ ra chữ thừa kiểu "tieêe" |
+| Dùng gạch chân | Bật cho app nào gõ ra chữ thừa kiểu "tieêe". Bộ gõ tự bật khi thấy app thay chữ sai nhiều lần (nhãn ghi "tự bật") |
+| Tự sửa lỗi gõ | Mục 5, phần tự sửa lỗi gõ |
 | Code: tự gõ tiếng Việt trong comment | Chế độ code: comment được gõ tiếng Việt |
 | Code: gõ tiếng Việt cả trong chuỗi "..." | Chế độ code: chuỗi được gõ tiếng Việt |
 | Telex / VNI | Kiểu gõ |
@@ -214,7 +231,8 @@ Nhập mật khẩu là xong. Nếu biểu tượng **Vi** vẫn còn trên than
 | Không thấy VietIME trong danh sách bàn phím | System Settings → Keyboard → Input Sources → Edit… → **+** → Vietnamese → VietIME. Vẫn không thấy thì log out rồi log in lại. |
 | Chọn VietIME mà không gõ được (sau khi cài hoặc cập nhật) | macOS vẫn nhớ chỗ cài cũ của bộ gõ. Vào Input Sources, xoá **mọi** mục VietIME bằng nút **−**, **log out rồi log in lại**, rồi thêm VietIME lại (**+** → Vietnamese → VietIME). |
 | Cài bản mới mà vẫn thấy hành vi cũ | Mở menu và xem số phiên bản. Thoát app đang gõ (⌘Q) rồi mở lại. |
-| Một app gõ ra chữ thừa (`tieêe`) | Menu → bật **Dùng gạch chân** cho app đó |
+| Một app gõ ra chữ thừa (`tieêe`) | Bộ gõ thường tự chuyển app đó sang gạch chân (ô **Gạch chân** hiện cạnh con trỏ). Nếu chưa, menu → bật **Dùng gạch chân** cho app đó |
+| Tự sửa lỗi gõ sửa sai một từ | Nhấn Backspace ngay sau đó để hoàn tác, hoặc tắt **Tự sửa lỗi gõ** trong menu |
 | Từ tiếng Anh bị bỏ dấu | Gõ lặp phím dấu (`maxx`), hoặc thêm từ đó vào từ điển ngoại lệ |
 | Muốn gõ tiếng Việt mà bộ gõ giữ tiếng Anh | Gõ thêm `z` (`maxz` → mã) |
 | Chữ tự đổi thành chữ khác sau khi gõ dấu cách | Đó là tính năng tự sửa chính tả của macOS. Tắt **Correct spelling automatically** trong System Settings → Keyboard → Input Sources → Edit… |

@@ -71,6 +71,11 @@ public final class VietEngine {
         didSet { ve_set_free_marking(ptr, freeMarking ? 1 : 0) }
     }
 
+    /// Tự sửa lỗi gõ khi kết thúc từ (đảo phím, thừa phím). Chỉ Telex.
+    public var autocorrect: Bool = false {
+        didSet { ve_set_autocorrect(ptr, autocorrect ? 1 : 0) }
+    }
+
     /// Telex: "w" đứng riêng → "ư".
     public var wStandalone: Bool = true {
         didSet { ve_set_w_standalone(ptr, wStandalone ? 1 : 0) }
@@ -90,7 +95,10 @@ public final class VietEngine {
 
     /// Xử lý một ký tự (không kèm Cmd/Ctrl/Option).
     public func process(_ scalar: Unicode.Scalar) -> Edit {
-        let r = ve_process_key(ptr, scalar.value)
+        Self.edit(from: ve_process_key(ptr, scalar.value))
+    }
+
+    private static func edit(from r: ve_result) -> Edit {
         if r.passthrough != 0 { return .pass }
         let count = Int(r.insert_len)
         var s = String.UnicodeScalarView()
@@ -101,6 +109,30 @@ public final class VietEngine {
             }
         }
         return Edit(passthrough: false, backspaces: Int(r.backspaces), insert: String(s))
+    }
+
+    private static func string(_ cps: [UInt32], _ n: Int32) -> String {
+        var s = String.UnicodeScalarView()
+        for i in 0..<Int(n) { if let u = Unicode.Scalar(cps[i]) { s.append(u) } }
+        return String(s)
+    }
+
+    /// Một lần tự sửa: `edit` thay từ hiện tại, `from` → `to` để hoàn tác.
+    public struct Correction: Equatable {
+        public let edit: Edit
+        public let from: String
+        public let to: String
+    }
+
+    /// Gọi khi người dùng kết thúc từ (dấu cách, dấu câu), trước khi xử lý phím đó.
+    /// Trả nil nếu không sửa (tắt tự sửa, từ hợp lệ, từ tiếng Anh, hoặc không chắc chắn).
+    public func autocorrectCurrentWord() -> Correction? {
+        var r = ve_result()
+        guard ve_autocorrect(ptr, &r) == 1 else { return nil }
+        var f = [UInt32](repeating: 0, count: 128), t = [UInt32](repeating: 0, count: 128)
+        var fl: Int32 = 0, tl: Int32 = 0
+        guard ve_last_autocorrect(ptr, &f, &fl, &t, &tl, 128) == 1 else { return nil }
+        return Correction(edit: Self.edit(from: r), from: Self.string(f, fl), to: Self.string(t, tl))
     }
 
     public func process(_ character: Character) -> Edit {

@@ -58,6 +58,20 @@ final class VietEngineTests: XCTestCase {
         XCTAssertFalse(VietEngine.isWordChar(" "))
     }
 
+    func testAutocorrect() {
+        let e = VietEngine()
+        e.englishCheck = false
+        _ = e.simulate("khoongg")
+        XCTAssertNil(e.autocorrectCurrentWord(), "tắt mặc định")
+        e.autocorrect = true
+        _ = e.simulate("khoongg")
+        let c = e.autocorrectCurrentWord()
+        XCTAssertEqual(c?.from, "khoongg")
+        XCTAssertEqual(c?.to, "không")
+        _ = e.simulate("vietjet")
+        XCTAssertNil(e.autocorrectCurrentWord(), "tên riêng không bị sửa")
+    }
+
     func testMinimalReplacement() {
         // Chỉ thay đúng phần thay đổi để giữ suggestion của editor
         let e = VietEngine()

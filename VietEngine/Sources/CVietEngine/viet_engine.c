@@ -123,6 +123,8 @@ static int dict_has(const Dict *d, const char *word) {
 }
 
 extern const char *const ve_builtin_english_words[];
+int ve_vi_syllable_freq(const char *utf8);
+int ve_common_english(const char *w);
 int ve_common_english_word(const char *w);
 
 /* ---------------- Engine ---------------- */
@@ -137,6 +139,10 @@ struct ve_engine {
     int synthetic; /* raw được dựng lại sau Backspace, không phải phím người dùng gõ */
     int force_vn;  /* người dùng gõ "z" sau một từ ngoại lệ → ép bỏ dấu tiếng Việt cho từ này */
     int loaded;    /* từ được nạp từ văn bản có sẵn (sửa dấu) → cho phép bỏ dấu cách xa */
+    int autocorrect; /* tự sửa lỗi gõ khi kết thúc từ (mặc định tắt) */
+    int ac_strict;   /* đang thử ứng viên tự sửa: chỉ nhận dấu mũ gõ liền sau nguyên âm */
+    uint32_t ac_from[MAXW * 2]; int ac_from_len; /* lần tự sửa gần nhất: chữ trước khi sửa */
+    uint32_t ac_to[MAXW * 2];   int ac_to_len;   /*                      chữ sau khi sửa  */
     /* Từ vừa kết thúc (trước ve_reset): nếu app làm mất dấu vết rồi nạp lại đúng chữ này,
        khôi phục nguyên trạng thái (phím gốc) thay vì dựng lại từ chữ hiển thị. */
     struct {
@@ -218,6 +224,7 @@ void ve_set_auto_restore(ve_engine *e, int on) { e->auto_restore = on ? 1 : 0; }
 void ve_set_english_check(ve_engine *e, int on) { e->english = on ? 1 : 0; }
 void ve_set_free_marking(ve_engine *e, int on) { e->free_marking = on ? 1 : 0; }
 void ve_set_w_standalone(ve_engine *e, int on) { e->w_standalone = on ? 1 : 0; }
+void ve_set_autocorrect(ve_engine *e, int on) { e->autocorrect = on ? 1 : 0; }
 int ve_add_english_word(ve_engine *e, const char *w) { return dict_add(&e->dict, w); }
 int ve_remove_english_word(ve_engine *e, const char *w) { return dict_remove(&e->dict, w); }
 int ve_has_english_word(const ve_engine *e, const char *w) { return dict_has(&e->dict, w); }
@@ -317,6 +324,7 @@ static int op_circ(const ve_engine *e, Comp *c, char want, uint32_t key) {
     int os, ne;
     parse(c, &os, &ne);
     if (ne == os) return 0;
+    if (e->ac_strict && ne != c->n) return 0; /* ứng viên tự sửa: không nhận "vietje" → việt */
     if (!e->free_marking && !e->loaded && ne != c->n) {
         /* Cho phép gõ dấu mũ sau phụ âm cuối hợp lệ: "vietej", "viejte" → "việt",
            "tiengse" → "tiếng". Không cho qua phụ âm cuối lạ ("banana" không thành "bânna"). */
@@ -589,6 +597,14 @@ static char code_base(char code) {
 
 /* So khớp nucleus đang gõ với bảng; cho phép thiếu dấu mũ/móc (sẽ gõ sau) và
    cho phép là tiền tố khi chưa có phụ âm cuối. */
+static int nucleus_complete(const char *nuc, int len, int has_final) {
+    for (int i = 0; NUCLEI[i].s; i++) {
+        if ((int)strlen(NUCLEI[i].s) != len || strcmp(NUCLEI[i].s, nuc) != 0) continue;
+        return has_final ? (NUCLEI[i].flags & 2) != 0 : (NUCLEI[i].flags & 1) != 0;
+    }
+    return 0;
+}
+
 static int nucleus_ok(const char *nuc, int len, int has_final) {
     for (int i = 0; NUCLEI[i].s; i++) {
         const char *t = NUCLEI[i].s;
@@ -617,8 +633,13 @@ static int in_list(const char *const *list, const char *s, int prefix) {
     return 0;
 }
 
-static int is_valid_syllable(const Comp *c) {
-    if (c->n == 0) return 1;
+static int syllable_check(const Comp *c, int strict);
+static int is_valid_syllable(const Comp *c) { return syllable_check(c, 0); }
+/* Âm tiết tiếng Việt hoàn chỉnh (không phải đang gõ dở): đủ dấu mũ/móc, nguyên âm đứng cuối được */
+static int is_complete_syllable(const Comp *c) { return syllable_check(c, 1); }
+
+static int syllable_check(const Comp *c, int strict) {
+    if (c->n == 0) return !strict;
     for (int k = 0; k < c->n; k++)
         if (c->L[k].base < 'a' || c->L[k].base > 'z') return 0;
     int os, ne;
@@ -630,7 +651,7 @@ static int is_valid_syllable(const Comp *c) {
         onset[k] = (l->base == 'd' && l->mod == M_STROKE) ? '#' : l->base;
     }
     onset[os] = 0;
-    if (ne == os) return c->n == os && in_list(ONSETS, onset, 1);
+    if (ne == os) return !strict && c->n == os && in_list(ONSETS, onset, 1);
     if (!in_list(ONSETS, onset, 0)) return 0;
 
     for (int k = os; k < ne; k++) nuc[k - os] = nucleus_code(&c->L[k]);
@@ -648,7 +669,7 @@ static int is_valid_syllable(const Comp *c) {
     if (strcmp(onset, "ng") == 0 && (v == 'e' || v == 'i')) return 0;
 
     if (!in_list(FINALS, fin, 0)) return 0;
-    if (!nucleus_ok(nuc, ne - os, fin[0] != 0)) return 0;
+    if (strict ? !nucleus_complete(nuc, ne - os, fin[0] != 0) : !nucleus_ok(nuc, ne - os, fin[0] != 0)) return 0;
 
     /* phụ âm cuối tắc (c, ch, p, t) chỉ đi với sắc / nặng */
     int stop = fin[0] == 'p' || fin[0] == 't' || (fin[0] == 'c');
@@ -683,6 +704,9 @@ static int raw_has_english_prefix(const char *raw, int len, int undo_pos) {
     for (int k = len; k > undo_pos && k >= 2; k--) {
         buf[k] = 0;
         if (ve_common_english_word(buf)) return 1;
+        /* danh sách 57k từ tiếng Anh: chỉ tính cả từ (k == len) và từ dài ≥ 5, tránh tên riêng ngắn
+           như "tess" làm hỏng cách huỷ dấu "tesst" → test */
+        if (k == len && len >= 5 && ve_common_english(buf)) return 1;
     }
     return 0;
 }
@@ -920,4 +944,139 @@ int ve_load_word(ve_engine *e, const uint32_t *text, int len) {
     int ok = load_display(e, text, len, 0);
     if (!ok) e->loaded = 0;
     return ok;
+}
+
+/* ---------------- Tự sửa lỗi gõ ---------------- */
+/* Chỉ sửa khi từ vừa gõ KHÔNG phải âm tiết tiếng Việt hợp lệ, KHÔNG phải từ tiếng Anh,
+   và chuỗi phím có dấu hiệu gõ tiếng Việt. Ứng viên: đảo 2 phím liền nhau hoặc bỏ 1 phím,
+   phải ra một âm tiết tiếng Việt hoàn chỉnh có trong từ điển tần suất; chọn tần suất cao
+   nhất và phải hơn hẳn ứng viên thứ hai, không thì thôi (tránh sửa bừa). */
+
+static int utf8_lower(const Comp *c, const ve_engine *e, char *buf, int cap) {
+    Comp t = *c;
+    for (int k = 0; k < t.n; k++) t.L[k].upper = 0;
+    uint32_t cps[MAXW * 2];
+    int n = render(e, &t, cps), m = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t x = cps[i];
+        if (m + 4 >= cap) return 0;
+        if (x < 0x80) buf[m++] = (char)x;
+        else if (x < 0x800) { buf[m++] = (char)(0xC0 | (x >> 6)); buf[m++] = (char)(0x80 | (x & 0x3F)); }
+        else { buf[m++] = (char)(0xE0 | (x >> 12)); buf[m++] = (char)(0x80 | ((x >> 6) & 0x3F)); buf[m++] = (char)(0x80 | (x & 0x3F)); }
+    }
+    buf[m] = 0;
+    return 1;
+}
+
+/* Chuỗi phím có dấu hiệu gõ tiếng Việt: kết thúc bằng phím dấu thanh, hoặc có w, aa, ee, oo, dd */
+static int vietnamese_intent(const char *lo, int n) {
+    char last = lo[n - 1];
+    if (last == 's' || last == 'f' || last == 'r' || last == 'x' || last == 'j') return 1;
+    for (int i = 0; i < n; i++) {
+        if (lo[i] == 'w' || lo[i] == 'j') return 1;
+        if (i > 0 && lo[i] == lo[i - 1] && (lo[i] == 'a' || lo[i] == 'e' || lo[i] == 'o' || lo[i] == 'd')) return 1;
+    }
+    return 0;
+}
+
+/* Từ tiếng Anh (kể cả dạng số nhiều -s/-es) → không bao giờ tự sửa */
+static int looks_english(const ve_engine *e, const char *lo, int n) {
+    if (ve_common_english(lo) || ve_common_english_word(lo) || dict_has(&e->dict, lo)) return 1;
+    char b[MAXW * 2 + 1];
+    if (n > 3 && lo[n - 1] == 's') {
+        memcpy(b, lo, (size_t)n - 1); b[n - 1] = 0;
+        if (ve_common_english(b)) return 1;
+        if (n > 4 && lo[n - 2] == 'e') { b[n - 2] = 0; if (ve_common_english(b)) return 1; }
+    }
+    return 0;
+}
+
+/* Điểm của một chuỗi phím ứng viên: tần suất (zipf×10) nếu ra âm tiết hoàn chỉnh có trong từ điển */
+static int candidate_score(const ve_engine *e, const uint32_t *raw, int len, char *word, int cap) {
+    Comp c;
+    compose(e, raw, len, &c);
+    if (c.literal || !is_complete_syllable(&c)) return 0;
+    if (!utf8_lower(&c, e, word, cap)) return 0;
+    return ve_vi_syllable_freq(word);
+}
+
+int ve_autocorrect(ve_engine *e, ve_result *r) {
+    memset(r, 0, sizeof *r);
+    r->passthrough = 1;
+    if (!e->autocorrect || e->method != VE_TELEX || e->frozen || e->loaded) return 0;
+    int len = e->raw_len;
+    if (len < 3 || len > 9) return 0;  /* âm tiết tiếng Việt gõ Telex dài nhất ~9 phím */
+    char lo[MAXW * 2 + 1];
+    for (int i = 0; i < len; i++) {
+        if (e->raw[i] > 127 || !isalpha((int)e->raw[i])) return 0;
+        lo[i] = (char)tolower((int)e->raw[i]);
+    }
+    lo[len] = 0;
+    if (raw_is_camel(e->raw, len)) return 0;
+    if (looks_english(e, lo, len)) return 0;
+    if (!vietnamese_intent(lo, len)) return 0;
+
+    /* Từ hiện tại đã là âm tiết tiếng Việt hợp lệ (kể cả không dấu) → không sửa */
+    Comp cur;
+    compose(e, e->raw, len, &cur);
+    if (!cur.literal && is_complete_syllable(&cur)) return 0;
+
+    e->ac_strict = 1;
+    uint32_t cand[MAXW * 2], best_raw[MAXW * 2];
+    int best = 0, second = 0, best_len = 0;
+    char best_word[64] = {0}, word[64];
+    for (int kind = 0; kind < 2; kind++) {
+        for (int i = 0; i < len; i++) {
+            int cl;
+            if (kind == 0) {                          /* đảo 2 phím liền nhau */
+                if (i + 1 >= len || e->raw[i] == e->raw[i + 1]) continue;
+                memcpy(cand, e->raw, (size_t)len * sizeof(uint32_t));
+                cand[i] = e->raw[i + 1]; cand[i + 1] = e->raw[i];
+                cl = len;
+            } else {                                  /* bỏ 1 phím bị lặp (gõ dính phím: "khoongg") */
+                /* Chỉ bỏ phím trùng với phím ngay trước nó. Không bỏ phím tuỳ ý, nếu không
+                   "vietjet" (tên riêng) sẽ bị sửa thành "việt" vì "viejet" là cách gõ hợp lệ. */
+                if (i == 0 || tolower((int)e->raw[i]) != tolower((int)e->raw[i - 1])) continue;
+                for (int k = 0, m = 0; k < len; k++) if (k != i) cand[m++] = e->raw[k];
+                cl = len - 1;
+            }
+            int sc = candidate_score(e, cand, cl, word, sizeof word);
+            if (sc <= 0) continue;
+            sc -= (kind == 0 ? 3 : 6);                /* phạt: đảo phím nhẹ hơn bỏ phím */
+            if (strcmp(word, best_word) == 0) { if (sc > best) best = sc; continue; }
+            if (sc > best) {
+                second = best; best = sc;
+                memcpy(best_raw, cand, (size_t)cl * sizeof(uint32_t)); best_len = cl;
+                memcpy(best_word, word, strlen(word) + 1);
+            } else if (sc > second) {
+                second = sc;
+            }
+        }
+    }
+    e->ac_strict = 0;
+    if (best_len == 0 || best < 30 || best - second < 5) return 0;
+
+    /* Áp dụng: từ hiện tại → từ đã sửa */
+    uint32_t old[MAXW * 2];
+    int ol = e->out_len;
+    memcpy(old, e->out, (size_t)ol * sizeof(uint32_t));
+    memcpy(e->raw, best_raw, (size_t)best_len * sizeof(uint32_t));
+    e->raw_len = best_len;
+    e->synthetic = 0;
+    e->force_vn = 0;
+    Comp c;
+    compose(e, e->raw, e->raw_len, &c);
+    e->out_len = render(e, &c, e->out);
+    make_diff(r, old, ol, e->out, e->out_len, 0);
+    r->passthrough = 0;
+    memcpy(e->ac_from, old, (size_t)ol * sizeof(uint32_t)); e->ac_from_len = ol;
+    memcpy(e->ac_to, e->out, (size_t)e->out_len * sizeof(uint32_t)); e->ac_to_len = e->out_len;
+    return 1;
+}
+
+int ve_last_autocorrect(const ve_engine *e, uint32_t *from, int *from_len, uint32_t *to, int *to_len, int cap) {
+    if (e->ac_to_len == 0 || e->ac_from_len > cap || e->ac_to_len > cap) return 0;
+    memcpy(from, e->ac_from, (size_t)e->ac_from_len * sizeof(uint32_t)); *from_len = e->ac_from_len;
+    memcpy(to, e->ac_to, (size_t)e->ac_to_len * sizeof(uint32_t)); *to_len = e->ac_to_len;
+    return 1;
 }

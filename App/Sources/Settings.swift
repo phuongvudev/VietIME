@@ -42,6 +42,8 @@ final class Settings {
         static let smartContext = "smartContext"
         static let editExistingWords = "editExistingWords"
         static let debugLog = "debugLog"
+        static let autocorrect = "autocorrect"
+        static let autoMarkedApps = "autoMarkedApps"
         static let appModes = "appModes"
         static let appInsertStyles = "appInsertStyles"
     }
@@ -92,6 +94,7 @@ final class Settings {
             Key.vietnameseInStrings: true,
             Key.smartContext: true,
             Key.editExistingWords: true,
+            Key.autocorrect: false,
         ])
     }
 
@@ -154,6 +157,13 @@ final class Settings {
         set { d.set(newValue, forKey: Key.debugLog) }
     }
 
+    /// Tự sửa lỗi gõ (đảo phím, thừa phím) khi kết thúc từ. Mặc định tắt.
+    /// Không bao giờ chạy ở code; Backspace ngay sau khi sửa để hoàn tác.
+    var autocorrect: Bool {
+        get { d.bool(forKey: Key.autocorrect) }
+        set { d.set(newValue, forKey: Key.autocorrect) }
+    }
+
     // MARK: Theo từng app
 
     func isCodeApp(_ bundleID: String) -> Bool {
@@ -175,7 +185,24 @@ final class Settings {
     func insertStyle(for bundleID: String) -> InsertStyle {
         let map = d.dictionary(forKey: Key.appInsertStyles) as? [String: String] ?? [:]
         if let raw = map[bundleID], let s = InsertStyle(rawValue: raw) { return s }
-        return markedApps.contains(bundleID) ? .marked : .direct
+        if markedApps.contains(bundleID) || isAutoMarked(bundleID) { return .marked }
+        return .direct
+    }
+
+    /// App mà VietIME tự phát hiện là thay chữ không chính xác → tự dùng gạch chân.
+    func isAutoMarked(_ bundleID: String) -> Bool {
+        (d.stringArray(forKey: Key.autoMarkedApps) ?? []).contains(bundleID)
+    }
+
+    func setAutoMarked(_ on: Bool, for bundleID: String) {
+        var list = Set(d.stringArray(forKey: Key.autoMarkedApps) ?? [])
+        if on { list.insert(bundleID) } else { list.remove(bundleID) }
+        d.set(Array(list).sorted(), forKey: Key.autoMarkedApps)
+    }
+
+    /// Người dùng đã tự chọn kiểu chèn cho app này (menu "Dùng gạch chân").
+    func hasExplicitInsertStyle(_ bundleID: String) -> Bool {
+        (d.dictionary(forKey: Key.appInsertStyles) as? [String: String] ?? [:])[bundleID] != nil
     }
 
     func setInsertStyle(_ style: InsertStyle, for bundleID: String) {

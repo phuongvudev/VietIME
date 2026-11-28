@@ -2,7 +2,7 @@
 CC ?= cc
 CFLAGS = -std=c99 -O1 -g -Wall -Wextra -Werror -I Sources/CVietEngine/include
 SAN = -fsanitize=address,undefined
-SRC = Sources/CVietEngine/viet_engine.c Sources/CVietEngine/english_words.c Sources/CVietEngine/english_doubles.c Sources/CVietEngine/context.c
+SRC = $(wildcard Sources/CVietEngine/*.c)
 
 .PHONY: test fuzz clean
 test:

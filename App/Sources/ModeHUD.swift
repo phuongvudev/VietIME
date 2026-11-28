@@ -38,6 +38,9 @@ final class ModeHUD {
 
     func show(_ text: String, near client: IMKTextInput?) {
         label.stringValue = text
+        let width = max(44, ceil(label.fittingSize.width) + 20)
+        panel.setContentSize(NSSize(width: width, height: 26))
+        label.frame = NSRect(x: 0, y: 4, width: width, height: 18)
         var origin = NSEvent.mouseLocation
         if let client = client {
             var rect = NSRect.zero

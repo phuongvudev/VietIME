@@ -45,6 +45,9 @@ void ve_set_free_marking(ve_engine *e, int on);
 /// Telex: "w" đứng riêng → "ư". Mặc định 1.
 void ve_set_w_standalone(ve_engine *e, int on);
 
+/// Tự sửa lỗi gõ khi kết thúc từ (đảo phím, gõ thừa phím). Mặc định tắt.
+void ve_set_autocorrect(ve_engine *e, int on);
+
 /// Thêm một từ (ASCII) vào từ điển ngoại lệ. Trả 1 nếu thêm được.
 int ve_add_english_word(ve_engine *e, const char *word);
 /// Xoá một từ khỏi từ điển ngoại lệ. Trả 1 nếu có xoá.
@@ -64,6 +67,14 @@ void ve_backspace(ve_engine *e);
 
 /// Kết thúc từ hiện tại (đổi con trỏ, click chuột, Enter, Tab, mũi tên, đổi app...).
 void ve_reset(ve_engine *e);
+
+/// Gọi khi người dùng kết thúc một từ (dấu cách, dấu câu, Enter), TRƯỚC khi xử lý phím đó.
+/// Nếu bật tự sửa và tìm được cách sửa chắc chắn: trả 1, `out` là "xoá N, chèn S" để thay từ
+/// hiện tại bằng từ đã sửa. Trả 0 nếu không sửa.
+int ve_autocorrect(ve_engine *e, ve_result *out);
+
+/// Lần tự sửa gần nhất (để hoàn tác bằng Backspace): chữ trước và sau khi sửa. Trả 0 nếu chưa có.
+int ve_last_autocorrect(const ve_engine *e, uint32_t *from, int *from_len, uint32_t *to, int *to_len, int cap);
 
 /// Nạp một từ đã có sẵn trong văn bản (vd con trỏ đặt ngay sau "việt") làm từ hiện tại,
 /// để phím tiếp theo sửa dấu cho nó ("s" → "viết"). Trả 1 nếu sửa dấu được,

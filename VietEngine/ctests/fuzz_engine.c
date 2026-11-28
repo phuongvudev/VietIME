@@ -10,6 +10,7 @@ int main(void) {
     for (int method = 0; method < 2; method++) {
         ve_engine *e = ve_new();
         ve_set_method(e, method);
+        ve_set_autocorrect(e, 1);
         for (int round = 0; round < 20000; round++) {
             ve_set_free_marking(e, round % 3 == 0);
             uint32_t buf[4096]; int n = 0;
@@ -26,6 +27,14 @@ int main(void) {
                     if (s0 < n) ve_load_word(e, buf + s0, n - s0); else ve_reset(e);
                 }
                 else {
+                    if (k == ' ' && rand() % 2) {          /* kết thúc từ: thử tự sửa */
+                        ve_result a;
+                        if (ve_autocorrect(e, &a)) {
+                            if (a.backspaces > n) { printf("NEG autocorrect round %d\n", round); return 1; }
+                            n -= a.backspaces;
+                            for (int j = 0; j < a.insert_len; j++) buf[n++] = a.insert[j];
+                        }
+                    }
                     ve_result r = ve_process_key(e, (unsigned char)k);
                     if (r.passthrough) { buf[n++] = (unsigned char)k; }
                     else {

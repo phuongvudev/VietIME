@@ -82,6 +82,33 @@ static void check_reload(ve_engine *e, const char *keys, const char *want) {
     }
 }
 
+/* Gõ phím rồi kết thúc từ bằng tự sửa (bật) */
+static void check_ac(ve_engine *e, const char *keys, const char *want) {
+    uint32_t buf[256];
+    int n = 0;
+    ve_reset(e);
+    for (const char *p = keys; *p; p++) {
+        ve_result r = ve_process_key(e, (unsigned char)*p);
+        if (r.passthrough) { buf[n++] = (unsigned char)*p; continue; }
+        n -= r.backspaces;
+        for (int i = 0; i < r.insert_len; i++) buf[n++] = r.insert[i];
+    }
+    ve_result r;
+    if (ve_autocorrect(e, &r)) {
+        n -= r.backspaces;
+        for (int i = 0; i < r.insert_len; i++) buf[n++] = r.insert[i];
+    }
+    char out[1024];
+    int m = 0;
+    for (int i = 0; i < n; i++) m += utf8_put(buf[i], out + m);
+    out[m] = 0;
+    total++;
+    if (strcmp(out, want) != 0) {
+        fails++;
+        printf("FAIL  autocorrect %-14s → \"%s\"  (mong đợi \"%s\")\n", keys, out, want);
+    }
+}
+
 static void check(ve_engine *e, const char *keys, const char *want) {
     char got[2048];
     type(e, keys, got);
@@ -383,6 +410,36 @@ int main(void) {
             {NULL, NULL}};
         for (int i = 0; reload_cases[i][0]; i++) check_reload(e, reload_cases[i][0], reload_cases[i][1]);
     }
+
+    /* ---- Tự sửa lỗi gõ (tuỳ chọn) ---- */
+    ve_set_english_check(e, 0);
+    check_ac(e, "Thnags", "Thnags");          /* tắt (mặc định) → không sửa */
+    ve_set_autocorrect(e, 1);
+    check_ac(e, "Thnags", "Tháng");           /* đảo phím */
+    check_ac(e, "khoongg", "không");          /* lặp phím */
+    check_ac(e, "vieejtt", "việt");
+    check_ac(e, "nhaajpp", "nhập");
+    check_ac(e, "tieengss", "tiếng");
+    check_ac(e, "vietjet", "vietjet");        /* tên riêng: không sửa */
+    check_ac(e, "Vietjet", "Vietjet");
+    check_ac(e, "khong", "khong");            /* gõ không dấu có chủ đích: không sửa */
+    check_ac(e, "tieengs", "tiếng");          /* gõ đúng: không đụng tới */
+    check_ac(e, "class", "class");            /* tiếng Anh: không sửa */
+    check_ac(e, "lessons", "lessons");
+    check_ac(e, "test", "tét");               /* từ hợp lệ: không sửa */
+    check_ac(e, "sddt", "sđt");
+    check_ac(e, "useEffect", "useEffect");
+    {
+        uint32_t f[64], t[64]; int fl = 0, tl = 0;
+        check_ac(e, "khoongg", "không");
+        total++;
+        if (!ve_last_autocorrect(e, f, &fl, t, &tl, 64) || fl != 7 || tl != 5) { fails++; puts("FAIL  ve_last_autocorrect"); }
+    }
+    ve_set_method(e, VE_VNI);
+    check_ac(e, "kho6ngg", "kho6ngg");        /* VNI: chưa hỗ trợ tự sửa */
+    ve_set_method(e, VE_TELEX);
+    ve_set_autocorrect(e, 0);
+    ve_set_english_check(e, 1);
 
     /* ---- Từ dài ---- */
     check(e, "supercalifragilisticexpialidocious", "supercalifragilisticexpialidocious");
