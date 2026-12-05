@@ -711,6 +711,14 @@ static int raw_has_english_prefix(const char *raw, int len, int undo_pos) {
     return 0;
 }
 
+/* Có dấu mũ/móc/trăng/đ. Bỏ qua từ bắt đầu bằng w (wrapper: w → ư chỉ là w đứng riêng). */
+static int has_mod(const Comp *c, const uint32_t *raw) {
+    if (raw[0] == 'w' || raw[0] == 'W') return 0;
+    for (int k = 0; k < c->n; k++)
+        if (c->L[k].mod != M_NONE) return 1;
+    return 0;
+}
+
 /* Dựng chữ hiển thị cho chuỗi raw (kể cả quyết định khôi phục) */
 static int compute_output(const ve_engine *e, const uint32_t *raw, int len, int frozen, int synthetic,
                           uint32_t *out) {
@@ -751,7 +759,9 @@ static int compute_output(const ve_engine *e, const uint32_t *raw, int len, int 
             if (c.literal && !c.tone_undo)
                 use_raw = 0;
             else if (c.literal && c.tone_undo == 2)
-                use_raw = 1; /* phím thanh lặp cách xa: tests, lists, order → chữ tiếng Anh */
+                /* phím thanh lặp cách xa: tests, lists, order → chữ tiếng Anh;
+                   nhưng đã có dấu mũ/móc/đ (nhiều + f) thì là huỷ dấu thanh: nhiêuf */
+                use_raw = !has_mod(&c, raw);
             else if (c.literal)
                 use_raw = raw_ascii && raw_has_english_prefix(rawbuf, len, c.undo_raw);
             else

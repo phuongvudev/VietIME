@@ -32,11 +32,6 @@ final class InputController: IMKInputController {
     /// `end` = vị trí con trỏ sau từ đã sửa và ký tự kết thúc từ.
     private var lastCorrection: (from: String, to: String, end: Int)?
 
-    /// Sau mỗi lần thay chữ: vị trí + chữ mong đợi, để phím sau kiểm tra app đã thay đúng chưa.
-    private var pendingVerify: (location: Int, word: String)?
-    /// Số lần phát hiện app thay chữ sai trong phiên (theo app).
-    private static var replaceFailures: [String: Int] = [:]
-
     /// Từ đang soạn ở marked mode.
     private var composing = false
 
@@ -159,7 +154,8 @@ final class InputController: IMKInputController {
             return false
         }
 
-        return style == .marked
+        // composing: từ đang gạch chân tạm (app không cho biết vị trí con trỏ) → gõ nốt từ đó.
+        return style == .marked || composing
             ? handleMarked(scalar, client: client)
             : handleDirect(scalar, client: client)
     }
@@ -169,12 +165,10 @@ final class InputController: IMKInputController {
     private func handleDirect(_ scalar: Unicode.Scalar, client: IMKTextInput) -> Bool {
         let sel = client.selectedRange()
         if sel.location == NSNotFound {
-            // App không cho biết vị trí con trỏ → không thay chữ được, chuyển sang marked cho phiên này.
-            style = .marked
+            // App không cho biết vị trí con trỏ → gạch chân riêng từ này, hết từ lại gõ thẳng.
             return handleMarked(scalar, client: client)
         }
 
-        verifyLastReplacement(client, sel: sel)
         if !engine.currentWord.isEmpty && !wordStillBeforeCursor(client, sel: sel) {
             engine.reset()
         }
@@ -234,7 +228,6 @@ final class InputController: IMKInputController {
         let range = NSRange(location: start, length: edit.backspaces + sel.length)
         client.insertText(edit.insert, replacementRange: range)
         expectedLocation = start + edit.insert.utf16.count
-        pendingVerify = (location: start + edit.insert.utf16.count, word: engine.currentWord)
         return true
     }
 
@@ -265,30 +258,6 @@ final class InputController: IMKInputController {
         return true
     }
 
-    /// Kiểm tra lần thay chữ trước: con trỏ vẫn đúng chỗ nhưng chữ trước con trỏ khác chữ đã thay
-    /// → app áp dụng replacementRange sai. Gặp 3 lần trong một app thì tự chuyển app đó sang
-    /// gạch chân (ổn định như vùng soạn thảo của bàn phím Android), trừ khi người dùng đã tự chọn.
-    private func verifyLastReplacement(_ client: IMKTextInput, sel: NSRange) {
-        guard let pv = pendingVerify else { return }
-        pendingVerify = nil
-        guard !bundleID.isEmpty, sel.location == pv.location, sel.length == 0 else { return }
-        let len = pv.word.utf16.count
-        guard len > 0, sel.location >= len,
-              let text = client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string,
-              !text.isEmpty, text != pv.word else { return }
-        let n = (Self.replaceFailures[bundleID] ?? 0) + 1
-        Self.replaceFailures[bundleID] = n
-        debug("app thay chữ sai lần \(n): mong đợi '\(pv.word)', thấy '\(text)'")
-        let s = Settings.shared
-        if n >= 3, !s.hasExplicitInsertStyle(bundleID), !s.isCodeApp(bundleID), !s.isAutoMarked(bundleID) {
-            s.setAutoMarked(true, for: bundleID)
-            style = .marked
-            engine.reset()
-            ModeHUD.shared.show("Gạch chân", near: client)
-            debug("chuyển \(bundleID) sang gạch chân")
-        }
-    }
-
     // MARK: Sửa dấu từ đã gõ
 
     /// Con trỏ đặt sau / giữa một từ có sẵn (vd click vào sau "việt") rồi gõ phím:
@@ -299,10 +268,18 @@ final class InputController: IMKInputController {
     private func editExistingWord(_ scalar: Unicode.Scalar, client: IMKTextInput, location: Int) -> Bool? {
         let maxLen = 16
         guard location > 0 else { return nil }
-        let beforeLen = min(location, maxLen + 1)
-        guard let beforeText = client.attributedSubstring(
-            from: NSRange(location: location - beforeLen, length: beforeLen))?.string,
-            !beforeText.isEmpty else { return nil }
+        // Chromium/Electron trả nil nếu range vượt đoạn text nó giữ quanh con trỏ → thử ngắn dần
+        var beforeLen = 0
+        var beforeText = ""
+        for len in [maxLen + 1, 8, 4] where len <= max(location, 4) {
+            let l = min(location, len)
+            if let t = client.attributedSubstring(from: NSRange(location: location - l, length: l))?.string, !t.isEmpty {
+                beforeLen = l
+                beforeText = t
+                break
+            }
+        }
+        guard !beforeText.isEmpty else { debug("sửa từ: \(bundleID) không trả text trước con trỏ"); return nil }
 
         let before = Array(beforeText.unicodeScalars)
         var i = before.count
@@ -313,6 +290,7 @@ final class InputController: IMKInputController {
         let prefixStr = String(String.UnicodeScalarView(prefix))
 
         let suffixStr = wordAfterCursor(client, location: location, maxLen: maxLen)
+        debug("sửa từ: '\(prefixStr)|\(suffixStr)' phím '\(Character(scalar))'")
 
         if suffixStr.isEmpty {
             // Con trỏ ở cuối từ: tiếp tục từ đó.
@@ -325,6 +303,7 @@ final class InputController: IMKInputController {
         guard engine.isMarkKey(scalar) else { return nil }
         let old = prefixStr + suffixStr
         guard engine.loadWord(old) else {
+            debug("sửa từ: '\(old)' không phải âm tiết tiếng Việt")
             engine.reset()
             return nil
         }
@@ -417,7 +396,7 @@ final class InputController: IMKInputController {
     }
 
     private func handleBackspace(_ client: IMKTextInput) -> Bool {
-        if style == .marked && composing {
+        if composing {
             engine.backspace()
             let word = engine.currentWord
             if word.isEmpty {
@@ -535,9 +514,7 @@ final class InputController: IMKInputController {
         for (appMode, tag) in modes {
             m.addItem(item(appMode.title, tag, on: mode == appMode))
         }
-        let autoNote = (!bundleID.isEmpty && s.isAutoMarked(bundleID) && !s.hasExplicitInsertStyle(bundleID))
-            ? " — tự bật vì app này thay chữ sai" : ""
-        m.addItem(item("Dùng gạch chân (app không thay chữ được)" + autoNote, .markedForApp, on: style == .marked))
+        m.addItem(item("Dùng gạch chân (app không thay chữ được)", .markedForApp, on: style == .marked))
         m.addItem(.separator())
         m.addItem(item("Code: tự gõ tiếng Việt trong comment", .smartContext, on: s.smartContext))
         m.addItem(item("Code: gõ tiếng Việt cả trong chuỗi \"...\"", .vietnameseInStrings, on: s.vietnameseInStrings))
@@ -588,10 +565,7 @@ final class InputController: IMKInputController {
         case .modeEnglish: setAppMode(.english)
         case .markedForApp:
             let newStyle: InsertStyle = style == .marked ? .direct : .marked
-            if !bundleID.isEmpty {
-                s.setInsertStyle(newStyle, for: bundleID)
-                if newStyle == .direct { s.setAutoMarked(false, for: bundleID); Self.replaceFailures[bundleID] = 0 }
-            }
+            if !bundleID.isEmpty { s.setInsertStyle(newStyle, for: bundleID) }
         case .telex: s.method = .telex
         case .vni: s.method = .vni
         case .modernTone: s.modernTone.toggle()

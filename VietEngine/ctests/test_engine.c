@@ -224,6 +224,8 @@ int main(void) {
     check(e, "sorry", "sorry");
     check(e, "assets", "assets");
     check(e, "tests", "tests");
+    check(e, "nhieufef", "nhiêuf");
+    check(e, "nhieeuff", "nhiêuf");
     check(e, "order", "order");
     check(e, "wrapper", "wrapper");
     check(e, "vieetjj", "viêtj");

@@ -43,7 +43,6 @@ final class Settings {
         static let editExistingWords = "editExistingWords"
         static let debugLog = "debugLog"
         static let autocorrect = "autocorrect"
-        static let autoMarkedApps = "autoMarkedApps"
         static let appModes = "appModes"
         static let appInsertStyles = "appInsertStyles"
     }
@@ -84,6 +83,7 @@ final class Settings {
 
     private init() {
         Self.migrateFromOldBundleID(into: d)
+        d.removeObject(forKey: "autoMarkedApps") // bỏ danh sách app tự gạch chân (tính năng đã gỡ)
         d.register(defaults: [
             Key.method: InputMethod.telex.rawValue,
             Key.modernTone: true,
@@ -185,24 +185,8 @@ final class Settings {
     func insertStyle(for bundleID: String) -> InsertStyle {
         let map = d.dictionary(forKey: Key.appInsertStyles) as? [String: String] ?? [:]
         if let raw = map[bundleID], let s = InsertStyle(rawValue: raw) { return s }
-        if markedApps.contains(bundleID) || isAutoMarked(bundleID) { return .marked }
+        if markedApps.contains(bundleID) { return .marked }
         return .direct
-    }
-
-    /// App mà VietIME tự phát hiện là thay chữ không chính xác → tự dùng gạch chân.
-    func isAutoMarked(_ bundleID: String) -> Bool {
-        (d.stringArray(forKey: Key.autoMarkedApps) ?? []).contains(bundleID)
-    }
-
-    func setAutoMarked(_ on: Bool, for bundleID: String) {
-        var list = Set(d.stringArray(forKey: Key.autoMarkedApps) ?? [])
-        if on { list.insert(bundleID) } else { list.remove(bundleID) }
-        d.set(Array(list).sorted(), forKey: Key.autoMarkedApps)
-    }
-
-    /// Người dùng đã tự chọn kiểu chèn cho app này (menu "Dùng gạch chân").
-    func hasExplicitInsertStyle(_ bundleID: String) -> Bool {
-        (d.dictionary(forKey: Key.appInsertStyles) as? [String: String] ?? [:])[bundleID] != nil
     }
 
     func setInsertStyle(_ style: InsertStyle, for bundleID: String) {
